@@ -145,7 +145,7 @@ const Topbar = ({ onOpenMobile, isDark, onToggleTheme }) => {
           time: 'Restock',
           tone: 'amber',
           icon: 'ledger',
-          target: '/storekeeper',
+          target: '/storekeeper/requests',
         });
       }
 
@@ -251,6 +251,8 @@ const Topbar = ({ onOpenMobile, isDark, onToggleTheme }) => {
         return { section: 'Administration', page: 'Map & Routes' };
       case '/daily-income':
         return { section: 'Intelligence & System', page: 'Revenue Stream' };
+      case '/sales-reports':
+        return { section: 'Intelligence & System', page: 'Sales Reports' };
       case '/settings':
         return { section: 'Intelligence & System', page: 'System Config' };
       case '/website-content':
@@ -265,6 +267,8 @@ const Topbar = ({ onOpenMobile, isDark, onToggleTheme }) => {
         return { section: 'Asset Management', page: 'Stock Surveillance' };
       case '/storekeeper/inventory':
         return { section: 'Asset Management', page: 'Stock Ledger' };
+      case '/storekeeper/requests':
+        return { section: 'Asset Management', page: 'Restock Requests' };
       case '/storekeeper/items':
         return { section: 'Asset Management', page: 'Product Catalog' };
       case '/storekeeper/settings':
