@@ -14,7 +14,9 @@ import Categories from './pages/Categories';
 import Customers from './pages/Customers';
 import Sales from './pages/Sales';
 import SalesHistory from './pages/SalesHistory';
+import SalesReports from './pages/SalesReports';
 import Storekeeper from './pages/Storekeeper';
+import StorekeeperRequests from './pages/StorekeeperRequests';
 import DailyIncome from './pages/DailyIncome';
 import RoutesPage from './pages/Routes';
 import StoreKeeperDashboard from './pages/StoreKeeperDashboard';
@@ -140,6 +142,14 @@ function App() {
                 </MainShell>
               }
             />
+            <Route
+              path="/sales-reports"
+              element={
+                <MainShell>
+                  <SalesReports />
+                </MainShell>
+              }
+            />
 
             {/* 3. Dedicated Storekeeper Layout Routes */}
             <Route path="/storekeeper" element={<Navigate to="/storekeeper/dashboard" replace />} />
@@ -164,6 +174,14 @@ function App() {
               element={
                 <StorekeeperShell>
                   <Storekeeper />
+                </StorekeeperShell>
+              }
+            />
+            <Route
+              path="/storekeeper/requests"
+              element={
+                <StorekeeperShell>
+                  <StorekeeperRequests />
                 </StorekeeperShell>
               }
             />
