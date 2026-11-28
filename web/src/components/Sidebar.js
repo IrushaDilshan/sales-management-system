@@ -10,6 +10,7 @@ import {
   LuStore,
   LuMapPinned,
   LuChartLine,
+  LuReceipt,
   LuSlidersHorizontal,
   LuPanelLeftClose,
   LuPanelLeftOpen,
@@ -307,6 +308,12 @@ const Sidebar = ({ isCollapsed, onToggleCollapse, isMobileOpen, onCloseMobile, o
                 <LuChartLine className="w-4 h-4 shrink-0" />
                 {!isCollapsed && (
                   <span className="sb-hide truncate flex-1 text-left">Revenue Stream</span>
+                )}
+              </NavLink>
+              <NavLink to="/sales-reports" className={navLinkClass} title="Sales Reports">
+                <LuReceipt className="w-4 h-4 shrink-0" />
+                {!isCollapsed && (
+                  <span className="sb-hide truncate flex-1 text-left">Sales Reports</span>
                 )}
               </NavLink>
               <NavLink to="/settings" className={navLinkClass} title="System Config">

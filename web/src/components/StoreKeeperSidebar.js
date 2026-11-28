@@ -6,6 +6,7 @@ import {
   LuLayoutDashboard,
   LuBoxes,
   LuClipboardList,
+  LuTruck,
   LuPackage,
   LuSlidersHorizontal,
   LuPanelLeftClose,
@@ -202,6 +203,18 @@ const StoreKeeperSidebar = ({ isCollapsed, onToggleCollapse, isMobileOpen, onClo
                   <>
                     <LuClipboardList className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-600' : ''}`} />
                     {!isCollapsed && <span className="sb-hide truncate">Stock Ledger</span>}
+                    {isActive && !isCollapsed && (
+                      <span className="sb-hide ml-auto w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    )}
+                  </>
+                )}
+              </NavLink>
+
+              <NavLink to="/storekeeper/requests" className={navLinkClass} onClick={onCloseMobile}>
+                {({ isActive }) => (
+                  <>
+                    <LuTruck className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-600' : ''}`} />
+                    {!isCollapsed && <span className="sb-hide truncate">Restock Requests</span>}
                     {isActive && !isCollapsed && (
                       <span className="sb-hide ml-auto w-1.5 h-1.5 rounded-full bg-emerald-500" />
                     )}
