@@ -238,7 +238,6 @@ export default function StockTransferScreen() {
                         item_id: item.id,
                         qty: transferQty,
                         type: 'RETURN_IN',
-                        remarks: notes || 'Transferred from shop to rep',
                         created_at: new Date().toISOString(),
                     }]);
                     if (transErr) throw transErr;
