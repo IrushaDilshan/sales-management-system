@@ -16,10 +16,10 @@ export default function RepHomeDashboard() {
     const [pendingRequests, setPendingRequests] = useState(0);
     const [totalItemsCount, setTotalItemsCount] = useState(0);
     const [loading, setLoading] = useState(true);
-    const [summary, setSummary] = useState<{ name: string; total: number }[]>([]);
+    const [summary, setSummary] = useState<{ name: string; unit: string; total: number }[]>([]);
     const [rawRequests, setRawRequests] = useState<any[]>([]);
     const [rawRequestItems, setRawRequestItems] = useState<any[]>([]);
-    const [productMap, setProductMap] = useState<Record<string, string>>({});
+    const [productMap, setProductMap] = useState<Record<string, { name: string; unit: string }>>({});
     const [availableDates, setAvailableDates] = useState<string[]>([]);
     const [selectedDate, setSelectedDate] = useState<string>('ALL');
 
@@ -39,10 +39,15 @@ export default function RepHomeDashboard() {
         dateFilter: string,
         reqs: any[],
         reqItems: any[],
-        prodMap: Record<string, string>
+        prodMap: Record<string, { name: string; unit: string }>
     ) => {
+        const todayStr = new Date().toISOString().split('T')[0];
+        // Include requests due today or earlier (yesterday/overdue); exclude future deliveries (e.g. tomorrow)
         const filteredReqs = dateFilter === 'ALL'
-            ? reqs
+            ? reqs.filter((r) => {
+                const reqDate = r.required_date || (r.created_at || '').split('T')[0];
+                return !reqDate || reqDate <= todayStr;
+            })
             : reqs.filter((r) => (r.required_date || (r.created_at || '').split('T')[0]) === dateFilter);
 
         setPendingRequests(filteredReqs.length);
@@ -63,7 +68,8 @@ export default function RepHomeDashboard() {
         setTotalItemsCount(grandTotal);
         const summaryList = Object.entries(totals)
             .map(([id, qty]) => ({
-                name: prodMap[id] || 'Item Unavailable',
+                name: prodMap[id]?.name || 'Item Unavailable',
+                unit: prodMap[id]?.unit || 'units',
                 total: qty,
             }))
             .sort((a, b) => b.total - a.total);
@@ -143,7 +149,7 @@ export default function RepHomeDashboard() {
                 setAvailableDates(dates);
 
                 let itemsData: any[] = [];
-                let prodMap: Record<string, string> = {};
+                let prodMap: Record<string, { name: string; unit: string }> = {};
 
                 if (requestsData.length > 0) {
                     const reqIds = requestsData.map((r: any) => r.id);
@@ -158,10 +164,13 @@ export default function RepHomeDashboard() {
                         if (itemIds.length > 0) {
                             const { data: products } = await supabase
                                 .from('items')
-                                .select('id, name')
+                                .select('id, name, unit_of_measure')
                                 .in('id', itemIds);
                             (products || []).forEach((p: any) => {
-                                prodMap[p.id] = p.name;
+                                prodMap[p.id] = {
+                                    name: p.name,
+                                    unit: p.unit_of_measure || 'units',
+                                };
                             });
                         }
                     }
@@ -170,11 +179,8 @@ export default function RepHomeDashboard() {
                 setRawRequestItems(itemsData);
                 setProductMap(prodMap);
 
-                const activeDate = selectedDate !== 'ALL' && dates.includes(selectedDate)
-                    ? selectedDate
-                    : (dates[0] || 'ALL');
-                setSelectedDate(activeDate);
-                recomputeLoad(activeDate, requestsData, itemsData, prodMap);
+                setSelectedDate('ALL');
+                recomputeLoad('ALL', requestsData, itemsData, prodMap);
             }
 
         } catch (error) { console.error(error) } finally {
@@ -231,39 +237,6 @@ export default function RepHomeDashboard() {
                         </LinearGradient>
                     </TouchableOpacity>
 
-                    {/* Delivery Date Filter Chips */}
-                    {availableDates.length > 0 && (
-                        <ScrollView
-                            horizontal
-                            showsHorizontalScrollIndicator={false}
-                            contentContainerStyle={{ gap: 8, marginTop: 14, paddingVertical: 2 }}
-                        >
-                            {['ALL', ...availableDates].map((dKey) => {
-                                const active = selectedDate === dKey;
-                                return (
-                                    <TouchableOpacity
-                                        key={dKey}
-                                        onPress={() => handleSelectDate(dKey)}
-                                        style={{
-                                            paddingHorizontal: 14,
-                                            paddingVertical: 7,
-                                            borderRadius: 999,
-                                            backgroundColor: active ? '#2563EB' : '#F1F5F9',
-                                        }}
-                                    >
-                                        <Text style={{
-                                            fontSize: 12,
-                                            fontWeight: '700',
-                                            color: active ? '#FFFFFF' : '#475569',
-                                        }}>
-                                            {formatDateChip(dKey)}
-                                        </Text>
-                                    </TouchableOpacity>
-                                );
-                            })}
-                        </ScrollView>
-                    )}
-
                     {/* Central Empty State / Content */}
                     <View style={styles.centerContent}>
                         {pendingRequests === 0 ? (
@@ -278,33 +251,87 @@ export default function RepHomeDashboard() {
                                 </Text>
                             </>
                         ) : (
-                            <>
-                                <View style={[styles.emptyCircle, { backgroundColor: '#FEF2F2' }]}>
-                                    <View style={[styles.badgeCount, { width: 80, height: 80, borderRadius: 40 }]}>
-                                        <Text style={[styles.badgeCountText, { fontSize: 28 }]}>{totalItemsCount}</Text>
+                            <View style={{ width: '100%', marginTop: 8 }}>
+                                <View style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    marginBottom: 12,
+                                }}>
+                                    <Text style={{ fontSize: 16, fontWeight: '800', color: '#0F172A' }}>
+                                        Items to Load
+                                    </Text>
+                                    <View style={{
+                                        backgroundColor: '#EFF6FF',
+                                        paddingHorizontal: 10,
+                                        paddingVertical: 4,
+                                        borderRadius: 999,
+                                    }}>
+                                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#2563EB' }}>
+                                            {summary.length} {summary.length === 1 ? 'Item' : 'Items'} · {pendingRequests} {pendingRequests === 1 ? 'Req' : 'Reqs'}
+                                        </Text>
                                     </View>
                                 </View>
-                                <Text style={styles.emptyTitle}>Pending Load</Text>
+
                                 {summary.length > 0 ? (
-                                    <View style={{ alignItems: 'center', marginTop: 8 }}>
-                                        <Text style={styles.summaryTitle}>Total Items to Load</Text>
-                                        {summary.slice(0, 3).map((item, idx) => (
-                                            <Text key={idx} style={styles.summaryText}>
-                                                {item.name}: <Text style={{ fontWeight: '700', color: '#2563EB' }}>{item.total}</Text>
-                                            </Text>
+                                    <View style={{ gap: 10 }}>
+                                        {summary.map((item, idx) => (
+                                            <View
+                                                key={idx}
+                                                style={{
+                                                    flexDirection: 'row',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    backgroundColor: '#FFFFFF',
+                                                    borderRadius: 14,
+                                                    paddingHorizontal: 14,
+                                                    paddingVertical: 13,
+                                                    borderWidth: 1,
+                                                    borderColor: '#E2E8F0',
+                                                    shadowColor: '#0F172A',
+                                                    shadowOffset: { width: 0, height: 2 },
+                                                    shadowOpacity: 0.04,
+                                                    shadowRadius: 6,
+                                                    elevation: 1,
+                                                }}
+                                            >
+                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                                                    <View style={{
+                                                        width: 34,
+                                                        height: 34,
+                                                        borderRadius: 10,
+                                                        backgroundColor: '#EFF6FF',
+                                                        justifyContent: 'center',
+                                                        alignItems: 'center',
+                                                    }}>
+                                                        <Ionicons name="cube-outline" size={18} color="#2563EB" />
+                                                    </View>
+                                                    <Text
+                                                        style={{ fontSize: 15, fontWeight: '700', color: '#0F172A', flex: 1 }}
+                                                        numberOfLines={1}
+                                                    >
+                                                        {item.name}
+                                                    </Text>
+                                                </View>
+                                                <View style={{
+                                                    backgroundColor: '#2563EB',
+                                                    paddingHorizontal: 12,
+                                                    paddingVertical: 5,
+                                                    borderRadius: 999,
+                                                }}>
+                                                    <Text style={{ fontSize: 13, fontWeight: '800', color: '#FFFFFF' }}>
+                                                        {item.total} {item.unit}
+                                                    </Text>
+                                                </View>
+                                            </View>
                                         ))}
-                                        {summary.length > 3 && (
-                                            <Text style={[styles.summaryText, { fontSize: 12, opacity: 0.7 }]}>
-                                                + {summary.length - 3} more items...
-                                            </Text>
-                                        )}
                                     </View>
                                 ) : (
                                     <Text style={styles.emptyText}>
                                         You have {pendingRequests} pending shop requests ready for preparation.
                                     </Text>
                                 )}
-                            </>
+                            </View>
                         )}
                     </View>
 

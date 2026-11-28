@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { View, Text, FlatList, StyleSheet, ActivityIndicator, Alert, RefreshControl, TouchableOpacity, AppState } from 'react-native';
 import { supabase } from '../../../lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 
 type StockItem = {
-    id: number;
+    id: string;
     name: string;
     qty: number;
 };
@@ -17,9 +18,13 @@ export default function StockScreen() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
-    useEffect(() => {
-        fetchStock();
+    useFocusEffect(
+        useCallback(() => {
+            fetchStock();
+        }, [])
+    );
 
+    useEffect(() => {
         // Auto-refresh when app comes to foreground
         const subscription = AppState.addEventListener('change', (nextAppState) => {
             if (nextAppState === 'active') {
@@ -35,19 +40,18 @@ export default function StockScreen() {
     const fetchStock = async () => {
         setLoading(true);
         try {
-            // Get current user from users table (not auth ID)
             const { data: userData } = await supabase.auth.getUser();
+            const authUserId = userData?.user?.id || null;
             const userEmail = userData?.user?.email;
 
-            // Get the user's ID from the users table
-            let currentUserId = null;
-            if (userEmail) {
+            let currentUserId = authUserId;
+            if (!currentUserId && userEmail) {
                 const { data: userRecord } = await supabase
                     .from('users')
                     .select('id')
                     .eq('email', userEmail)
-                    .single();
-                currentUserId = userRecord?.id;
+                    .maybeSingle();
+                currentUserId = userRecord?.id || null;
             }
 
             // 1. Fetch Item Definitions
@@ -59,33 +63,20 @@ export default function StockScreen() {
             if (itemsError) throw itemsError;
 
             // 2. Fetch Rep's Stock from Transactions (issued by storekeeper)
-            const repStockMap = new Map();
+            const repStockMap = new Map<string, number>();
 
             // Only fetch if we have a valid user ID
             if (currentUserId) {
-                // Calculate start of today (00:00:00) - Daily Stock Reset
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-                const todayISO = today.toISOString();
-
-                // Only get TODAY's stock transactions (auto-resets at midnight)
                 const { data: repTransactions, error: stockError } = await supabase
                     .from('stock_transactions')
                     .select('item_id, qty, type, created_at')
-                    .eq('rep_id', currentUserId)
-                    .gte('created_at', todayISO); // Filter: created_at >= today 00:00
+                    .eq('rep_id', currentUserId);
 
                 if (stockError && stockError.code !== 'PGRST116') throw stockError;
 
-                // 3. Calculate rep's stock per item (only TODAY's transactions)
+                // 3. Calculate rep's net stock per item
                 repTransactions?.forEach((trans: any) => {
                     const currentStock = repStockMap.get(trans.item_id) || 0;
-                    // Handle types:
-                    // OUT = Issued from Store to Rep (+)
-                    // RETURN_IN = Returned from Salesman to Rep (+)
-                    // TRANSFER_OUT = Transferred from Rep to Shop (-)
-                    // RETURN_TO_HQ = Returned from Rep to Storekeeper (-)
-                    // SALE = (Legacy?) Stock leaving rep via sale (-)
                     if (trans.type === 'OUT' || trans.type === 'RETURN_IN') {
                         repStockMap.set(trans.item_id, currentStock + trans.qty);
                     } else if (['SALE', 'RETURN', 'TRANSFER_OUT', 'RETURN_TO_HQ'].includes(trans.type)) {
@@ -96,14 +87,14 @@ export default function StockScreen() {
                 console.warn('No user ID found, stock will show as 0');
             }
 
-            // 4. Merge - only show items with stock
+            // 4. Merge - only show items with positive stock
             const merged: StockItem[] = (itemsData || [])
                 .map((item: any) => ({
-                    id: item.id,
+                    id: String(item.id),
                     name: item.name,
                     qty: repStockMap.get(item.id) || 0
                 }))
-                .filter(item => item.qty > 0); // Only show items with stock
+                .filter(item => item.qty > 0);
 
             setItems(merged);
 
