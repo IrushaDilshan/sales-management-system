@@ -2,18 +2,20 @@ import { useState, useEffect } from 'react';
 import { View, Text, SectionList, StyleSheet, ActivityIndicator, Alert, TouchableOpacity, TextInput, KeyboardAvoidingView, Platform, AppState } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '../../../lib/supabase';
+import { showSuccessAlert, showErrorAlert } from '../../../lib/alert';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 
 type SubItem = {
-    id: number;
+    id: string | number;
+    requestId: string;
     pendingQty: number;
     deliveredQty: number;
 };
 
 type RequestItem = {
     id: string; // Composite Key
-    itemId: number;
+    itemId: string;
     itemName: string;
     qty: number;
     deliveredQty: number;
@@ -183,27 +185,18 @@ export default function ShopRequestDetails() {
 
             // Only fetch rep stock if we have a valid user ID
             if (currentUserId) {
-                // Calculate start of today (00:00:00) - Daily Stock Reset
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-                const todayISO = today.toISOString();
-
-                // Only get TODAY's stock transactions (auto-resets at midnight)
                 const { data: repTransactions } = await supabase
                     .from('stock_transactions')
                     .select('item_id, qty, type, created_at')
                     .eq('rep_id', currentUserId)
-                    .in('item_id', itemIds)
-                    .gte('created_at', todayISO); // Filter: created_at >= today 00:00
+                    .in('item_id', itemIds);
 
-                // Calculate rep's available stock per item
+                // Calculate rep's net available stock per item
                 repTransactions?.forEach((trans: any) => {
                     const currentStock = repStockMap.get(trans.item_id) || 0;
-                    if (trans.type === 'OUT') {
-                        // Stock issued to rep
+                    if (trans.type === 'OUT' || trans.type === 'RETURN_IN') {
                         repStockMap.set(trans.item_id, currentStock + trans.qty);
-                    } else if (trans.type === 'SALE' || trans.type === 'RETURN') {
-                        // Stock leaving rep (Sold or Returned)
+                    } else if (['SALE', 'RETURN', 'TRANSFER_OUT', 'RETURN_TO_HQ'].includes(trans.type)) {
                         repStockMap.set(trans.item_id, currentStock - trans.qty);
                     }
                 });
@@ -212,10 +205,9 @@ export default function ShopRequestDetails() {
                 console.warn('No user ID found, stock will show as 0');
             }
 
-
             // 5. Group by Date then Item (Separate Pending vs History)
-            const pendingGroups: { [date: string]: { [itemId: number]: RequestItem } } = {};
-            const historyGroups: { [date: string]: { [itemId: number]: RequestItem } } = {};
+            const pendingGroups: { [date: string]: { [itemId: string]: RequestItem } } = {};
+            const historyGroups: { [date: string]: { [itemId: string]: RequestItem } } = {};
 
             requestItemsData.forEach((row: any) => {
                 const pending = row.qty - (row.delivered_qty || 0);
@@ -240,8 +232,8 @@ export default function ShopRequestDetails() {
                     subItems: []
                 });
 
-                // Add to Pending ONLY if NO delivery has been made yet
-                if (delivered === 0) {
+                // Add to Pending while remaining qty > 0
+                if (pending > 0) {
                     if (!pendingGroups[dateKey]) pendingGroups[dateKey] = {};
                     if (!pendingGroups[dateKey][itemId]) pendingGroups[dateKey][itemId] = createItem();
 
@@ -249,7 +241,7 @@ export default function ShopRequestDetails() {
                     group.qty += row.qty;
                     group.deliveredQty += delivered;
                     group.pendingQty += pending;
-                    group.subItems.push({ id: row.id, pendingQty: pending, deliveredQty: delivered });
+                    group.subItems.push({ id: row.id, requestId: row.request_id, pendingQty: pending, deliveredQty: delivered });
                 }
 
                 // Add to History if delivered > 0
@@ -262,7 +254,7 @@ export default function ShopRequestDetails() {
                     group.deliveredQty += delivered;
                     group.pendingQty += pending;
                     // SubItems aren't critical for history display but good for integrity
-                    group.subItems.push({ id: row.id, pendingQty: pending, deliveredQty: delivered });
+                    group.subItems.push({ id: row.id, requestId: row.request_id, pendingQty: pending, deliveredQty: delivered });
                 }
             });
 
@@ -332,28 +324,31 @@ export default function ShopRequestDetails() {
     const handleDeliver = async (item: RequestItem) => {
         const inputQty = inputs[item.id];
         if (!inputQty) {
-            Alert.alert('Error', 'Please enter a quantity');
+            showErrorAlert('Error', 'Please enter a quantity');
             return;
         }
 
-        let qtyToDeliver = parseInt(inputQty);
-        if (isNaN(qtyToDeliver) || qtyToDeliver <= 0) {
-            Alert.alert('Error', 'Invalid quantity');
+        const requestedDeliverQty = parseInt(inputQty, 10);
+        if (isNaN(requestedDeliverQty) || requestedDeliverQty <= 0) {
+            showErrorAlert('Error', 'Invalid quantity');
             return;
         }
 
-        if (qtyToDeliver > item.pendingQty) {
-            Alert.alert('Error', `Cannot deliver more than pending (${item.pendingQty})`);
+        if (requestedDeliverQty > item.pendingQty) {
+            showErrorAlert('Error', `Cannot deliver more than pending (${item.pendingQty})`);
             return;
         }
 
-        if (qtyToDeliver > item.availableStock) {
-            Alert.alert('Error', `Not enough stock (Available: ${item.availableStock})`);
+        if (requestedDeliverQty > item.availableStock) {
+            showErrorAlert('Error', `Not enough stock (Available: ${item.availableStock})`);
             return;
         }
 
         try {
-            // Distribute delivery across sub-items
+            let qtyToDeliver = requestedDeliverQty;
+            const touchedRequestIds = new Set<string>();
+
+            // 1. Distribute delivery across sub-items
             for (const subItem of item.subItems) {
                 if (qtyToDeliver <= 0) break;
 
@@ -367,19 +362,89 @@ export default function ShopRequestDetails() {
 
                 if (error) throw error;
 
+                if (subItem.requestId) touchedRequestIds.add(subItem.requestId);
                 qtyToDeliver -= deliverForThis;
             }
 
-            Alert.alert('Success', 'Delivery Updated');
-            setInputs(prev => {
-                const newState = { ...prev };
-                delete newState[item.id];
-                return newState;
+            // 2. Deduct delivered qty from Rep's floating stock (stock_transactions)
+            if (userId) {
+                const { error: transErr } = await supabase.from('stock_transactions').insert([{
+                    rep_id: userId,
+                    item_id: item.itemId,
+                    qty: requestedDeliverQty,
+                    type: 'TRANSFER_OUT',
+                    created_at: new Date().toISOString(),
+                }]);
+                if (transErr) throw transErr;
+            }
+
+            // 3. Add delivered qty to the Shop's stock.quantity
+            if (shopId) {
+                const { data: shopStockRow } = await supabase
+                    .from('stock')
+                    .select('id, quantity')
+                    .eq('outlet_id', shopId)
+                    .eq('item_id', item.itemId)
+                    .maybeSingle();
+
+                if (shopStockRow) {
+                    await supabase
+                        .from('stock')
+                        .update({
+                            quantity: (shopStockRow.quantity ?? 0) + requestedDeliverQty,
+                            last_updated: new Date().toISOString(),
+                        })
+                        .eq('id', shopStockRow.id);
+                } else {
+                    await supabase
+                        .from('stock')
+                        .insert([{
+                            item_id: item.itemId,
+                            outlet_id: shopId,
+                            quantity: requestedDeliverQty,
+                            last_updated: new Date().toISOString(),
+                        }]);
+                }
+
+                await supabase.from('stock_movements').insert([{
+                    product_id: item.itemId,
+                    to_outlet_id: shopId,
+                    quantity: requestedDeliverQty,
+                    movement_type: 'rep_transfer',
+                    notes: 'Delivered by Rep',
+                    created_by: userId,
+                }]);
+            }
+
+            // 4. Mark any fully-delivered requests as fulfilled
+            for (const reqId of touchedRequestIds) {
+                const { data: reqLines } = await supabase
+                    .from('request_items')
+                    .select('qty, delivered_qty')
+                    .eq('request_id', reqId);
+
+                const allDone = (reqLines || []).length > 0 && (reqLines || []).every(
+                    (l: any) => (l.delivered_qty || 0) >= (l.qty || 0)
+                );
+                if (allDone) {
+                    await supabase
+                        .from('requests')
+                        .update({ status: 'fulfilled' })
+                        .eq('id', reqId);
+                }
+            }
+
+            showSuccessAlert('Success', `Delivered ${requestedDeliverQty} ${item.itemName}`, () => {
+                setInputs(prev => {
+                    const newState = { ...prev };
+                    delete newState[item.id];
+                    return newState;
+                });
+                fetchDetails();
             });
-            fetchDetails();
 
         } catch (err: any) {
-            Alert.alert('Error', err.message);
+            showErrorAlert('Error', err.message || 'Delivery failed');
         }
     };
 

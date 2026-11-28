@@ -133,7 +133,6 @@ export default function ReturnHQScreen() {
                         item_id: tItem.id,
                         qty: tItem.qty,
                         type: 'RETURN_TO_HQ',
-                        remarks: 'Rep Return to HQ',
                         created_at: new Date().toISOString(),
                     }]);
                 if (transError) throw transError;
