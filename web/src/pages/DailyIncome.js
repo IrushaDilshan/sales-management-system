@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../shared/supabaseClient';
 import { useToast } from '../shared/ToastContext';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import * as XLSX from 'xlsx';
 import {
-  LuPrinter,
   LuRefreshCw,
   LuWallet,
   LuBanknote,
   LuCreditCard,
-  LuBuilding2,
-  LuCalendar,
+  LuFileSpreadsheet,
+  LuFileText,
 } from 'react-icons/lu';
 
 export default function DailyIncome() {
@@ -169,6 +171,109 @@ export default function DailyIncome() {
     showToast('Financial ledger synced with branch POS terminals.', 'success');
   };
 
+  const handleDownloadExcel = () => {
+    if (records.length === 0) {
+      showToast('No financial records to export.', 'warning');
+      return;
+    }
+
+    const wb = XLSX.utils.book_new();
+    const rows = records.map((r) => ({
+      Date: r.date,
+      'Service Center': r.center,
+      'Cash Sales (LKR)': Number((r.cash || 0).toFixed(2)),
+      'Credit Sales (LKR)': Number((r.credit || 0).toFixed(2)),
+      'Total Sales (LKR)': Number((r.total || 0).toFixed(2)),
+    }));
+    rows.push({
+      Date: 'TOTAL',
+      'Service Center': `${records.length} entries`,
+      'Cash Sales (LKR)': Number(totalCash.toFixed(2)),
+      'Credit Sales (LKR)': Number(totalCredit.toFixed(2)),
+      'Total Sales (LKR)': Number(totalRev.toFixed(2)),
+    });
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [{ wch: 14 }, { wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, ws, 'Financial Reports');
+    XLSX.writeFile(wb, `NLDB_Financial_Report_${dateFrom}_to_${dateTo}.xlsx`);
+    showToast('Modern Excel (.xlsx) report downloaded.', 'success');
+  };
+
+  const handleDownloadPDF = () => {
+    if (records.length === 0) {
+      showToast('No financial records to export.', 'warning');
+      return;
+    }
+
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageWidth = doc.internal.pageSize.getWidth();
+
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, pageWidth, 28, 'F');
+    doc.setFillColor(16, 185, 129);
+    doc.rect(0, 28, pageWidth, 1.5, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(16);
+    doc.setFont('helvetica', 'bold');
+    doc.text('NLDB Financial Reports', 14, 12);
+
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(203, 213, 225);
+    doc.text('Daily Revenue Streams, Cash vs. Credit & Branch Settlements', 14, 19);
+    doc.text(`Period: ${dateFrom} to ${dateTo}`, pageWidth - 14, 12, { align: 'right' });
+    doc.text(`Generated: ${new Date().toLocaleDateString()}`, pageWidth - 14, 19, { align: 'right' });
+
+    const kpis = [
+      { label: 'TOTAL REVENUE', value: formatRs(totalRev) },
+      { label: 'CASH SALES', value: formatRs(totalCash) },
+      { label: 'CREDIT SALES', value: formatRs(totalCredit) },
+    ];
+    const cardGap = 5;
+    const cardWidth = (pageWidth - 28 - cardGap * 2) / 3;
+    kpis.forEach((k, idx) => {
+      const x = 14 + idx * (cardWidth + cardGap);
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(x, 35, cardWidth, 18, 2, 2, 'FD');
+      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(100, 116, 139);
+      doc.text(k.label, x + 3, 41);
+      doc.setFontSize(11);
+      doc.setTextColor(15, 23, 42);
+      doc.text(k.value, x + 3, 49);
+    });
+
+    autoTable(doc, {
+      startY: 59,
+      head: [['Date', 'Service Center', 'Cash (LKR)', 'Credit (LKR)', 'Total (LKR)']],
+      body: records.map((r) => [
+        r.date,
+        r.center,
+        (r.cash || 0).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        (r.credit || 0).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        (r.total || 0).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      ]),
+      foot: [['TOTAL', `${records.length} entries`, formatRs(totalCash), formatRs(totalCredit), formatRs(totalRev)]],
+      theme: 'grid',
+      headStyles: { fillColor: [16, 185, 129], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
+      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 8.5 },
+      styles: { fontSize: 8.5, cellPadding: 3, textColor: [30, 41, 59] },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        2: { halign: 'right' },
+        3: { halign: 'right' },
+        4: { halign: 'right', fontStyle: 'bold' },
+      },
+    });
+
+    doc.save(`NLDB_Financial_Report_${dateFrom}_to_${dateTo}.pdf`);
+    showToast('Modern PDF report downloaded.', 'success');
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -199,11 +304,18 @@ export default function DailyIncome() {
             </button>
           </label>
           <button
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 text-xs font-semibold text-zinc-700 dark:text-zinc-200 shadow-card transition-colors"
+            onClick={handleDownloadExcel}
+            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-card transition-colors"
           >
-            <LuPrinter className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Print Report</span>
+            <LuFileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Excel</span>
+          </button>
+          <button
+            onClick={handleDownloadPDF}
+            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-card transition-colors"
+          >
+            <LuFileText className="w-3.5 h-3.5" />
+            <span>PDF</span>
           </button>
           <button
             onClick={handleRefresh}
